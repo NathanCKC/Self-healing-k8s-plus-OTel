@@ -53,7 +53,7 @@ func main() {
 		w.Header().Set("Content-Type", "application/json")
 
 		// GET request worker
-		cResp, cErr := client.Get(workerUrl)
+		cResp, cErr := client.Get(workerAddr)
 
 		var wm WorkMessage
 		if cErr != nil {
