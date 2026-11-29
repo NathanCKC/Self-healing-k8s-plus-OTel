@@ -17,7 +17,7 @@ func getEnv(key, fallback string) string {
 	return fallback
 }
 
-// Message structure for worker respose
+// Message structure for resposes
 type WorkMessage struct {
 	Result string `json:"result"`
 	TookMS int64 `json:"took_ms"`
@@ -26,14 +26,24 @@ type GatewayResponse struct {
 	Gateway string `json:"gateway"`
 	Worker WorkMessage `json:"worker"`
 }
+type ErrorResponse struct {
+	Error string `json:"error"`
+}
+
+// Helper function
+func writeError(w http.ResponseWriter, status int, msg string) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	json.NewEncoder(w).Encode(ErrorResponse{Error: msg})
+}
 
 func main() {
 
 	// Get PORT and WORKER_URL env
 	port := getEnv("PORT", "8080")
 	addr := ":" + port
-	workerUrl := getEnv("WORKER_URL", "http://localhost:8081")
-	workerAddr := workerUrl + "/work"
+	workerURL := getEnv("WORKER_URL", "http://localhost:8081")
+	workerAddr := workerURL + "/work"
 
 	// Create Router
 	mux := http.NewServeMux()
@@ -55,24 +65,23 @@ func main() {
 		// GET request worker
 		cResp, cErr := client.Get(workerAddr)
 
-		var wm WorkMessage
 		if cErr != nil {
-			//...
-
+			writeError(w, http.StatusBadGateway, "Worker unreachable or timeout.")
+			log.Printf("GET Request error: %v", cErr)
 			return
 		}
 		defer cResp.Body.Close()
 
 		if cResp.StatusCode != http.StatusOK {
-			//...
-
+			writeError(w, http.StatusBadGateway, "Worker answered with failure.")
+			log.Printf("Error, worker status: %d", cResp.StatusCode)
 			return
 		}
 
 		var wm WorkMessage
 		if err := json.NewDecoder(cResp.Body).Decode(&wm); err != nil {
-			//...
-
+			writeError(w, http.StatusBadGateway, "Invalid worker respond.")
+			log.Printf("Error decoding worker response: %v", err)
 			return
 		}
 
