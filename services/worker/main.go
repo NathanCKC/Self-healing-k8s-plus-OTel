@@ -42,11 +42,18 @@ func main() {
 	mux.HandleFunc("GET /work", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
-		// Start timer then work for 50-200 ms
+		// Start timer
 		start := time.Now()
 
+		// Work for a random time
 		delay := 50 + rand.N(151)
-		time.Sleep(time.Duration(delay) * time.Millisecond)
+		select {
+		case <-time.After(time.Duration(delay) * time.Millisecond):
+
+		case <-r.Context().Done(): //connection ended before the work done
+			log.Printf("Error: Connection ended")
+			return
+		}
 
 		tookms := time.Since(start).Milliseconds()
 

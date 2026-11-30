@@ -62,8 +62,14 @@ func main() {
 	mux.HandleFunc("GET /work", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
-		// GET request worker
-		cResp, cErr := client.Get(workerAddr)
+		// New http context and GET request worker
+		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, workerAddr, nil)
+		if err != nil {
+			log.Printf("Could not create http request: %v", err)
+			return
+		}
+
+		cResp, cErr := client.Do(req)
 
 		if cErr != nil {
 			writeError(w, http.StatusBadGateway, "Worker unreachable or timeout.")
