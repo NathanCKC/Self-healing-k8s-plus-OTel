@@ -8,6 +8,9 @@ import (
 	"net/http"
 	"os"
 	"time"
+	"context"
+	"syscall"
+	"os/signal"
 )
 
 // Get Port from enviroment variable (or fallback) function
@@ -75,8 +78,29 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
-	fmt.Printf("Starting server on http://localhost%s\n", addr)
-	if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-		log.Fatalf("Server failed: %v", err)
+	// A context that's cancelled on SIGTERM or Ctrl+C
+	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
+	defer stop()
+
+	// Run the server in the background
+	go func() {
+    		log.Printf("starting server on http://localhost%s\n", addr)
+    		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+        		log.Fatalf("server failed: %v", err)
+    		}
+	}()
+
+	// Block until a signal arrives
+	<-ctx.Done()
+
+	// Shut down, giving in-flight requests up to 10 s
+	log.Println("shutting down...")
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+
+	if err := srv.Shutdown(shutdownCtx); err != nil {
+    		log.Printf("forced shutdown: %v", err)
 	}
+	log.Println("server stopped")
+
 }
