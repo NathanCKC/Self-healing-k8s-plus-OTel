@@ -1,12 +1,14 @@
 package main
 
 import (
-	"fmt"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log"
+	"net"
 	"net/http"
-	"time"
 	"os"
+	"time"
 )
 
 // Function to get env and fallback
@@ -20,11 +22,11 @@ func getEnv(key, fallback string) string {
 // Message structure for resposes
 type WorkMessage struct {
 	Result string `json:"result"`
-	TookMS int64 `json:"took_ms"`
+	TookMS int64  `json:"took_ms"`
 }
 type GatewayResponse struct {
-	Gateway string `json:"gateway"`
-	Worker WorkMessage `json:"worker"`
+	Gateway string      `json:"gateway"`
+	Worker  WorkMessage `json:"worker"`
 }
 type ErrorResponse struct {
 	Error string `json:"error"`
@@ -54,9 +56,9 @@ func main() {
 	})
 
 	// Create client with timeout
-        client := &http.Client{
-                Timeout: 2 * time.Second,
-        }
+	client := &http.Client{
+		Timeout: 2 * time.Second,
+	}
 
 	// Worker endpoint
 	mux.HandleFunc("GET /work", func(w http.ResponseWriter, r *http.Request) {
@@ -65,6 +67,7 @@ func main() {
 		// New http context and GET request worker
 		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, workerAddr, nil)
 		if err != nil {
+			writeError(w, http.StatusInternalServerError, "Gateway internal server error.")
 			log.Printf("Could not create http request: %v", err)
 			return
 		}
@@ -72,8 +75,20 @@ func main() {
 		cResp, cErr := client.Do(req)
 
 		if cErr != nil {
-			writeError(w, http.StatusBadGateway, "Worker unreachable or timeout.")
-			log.Printf("GET Request error: %v", cErr)
+			if r.Context().Err() != nil {
+				log.Printf("User closed the connection: %v", r.Context().Err())
+				return
+			}
+
+			var netErr net.Error
+			if errors.As(cErr, &netErr) && netErr.Timeout() {
+				writeError(w, http.StatusGatewayTimeout, "Worker timeout.")
+				log.Printf("Worker timeout: %v", cErr)
+				return
+			}
+
+			writeError(w, http.StatusBadGateway, "Worker unreachable.")
+			log.Printf("Worker unreachable: %v", cErr)
 			return
 		}
 		defer cResp.Body.Close()
@@ -91,24 +106,22 @@ func main() {
 			return
 		}
 
-
 		response := GatewayResponse{
 			Gateway: "ok",
-			Worker: wm,
+			Worker:  wm,
 		}
 		if err := json.NewEncoder(w).Encode(response); err != nil {
 			log.Printf("encode response: %v", err)
 		}
 	})
 
-
 	srv := &http.Server{
-		Addr: addr,
-		Handler: mux,
+		Addr:              addr,
+		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout: 10 * time.Second,
-		WriteTimeout: 10 * time.Second,
-		IdleTimeout: 60 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	fmt.Printf("Starting server on http://localhost%s\n", addr)

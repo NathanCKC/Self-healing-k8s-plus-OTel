@@ -21,7 +21,7 @@ func getEnv(key, fallback string) string {
 // Message structure for JSON response
 type WorkMessage struct {
 	Result string `json:"result"`
-	TookMS int64    `json:"took_ms"`
+	TookMS int64  `json:"took_ms"`
 }
 
 func main() {
@@ -51,7 +51,7 @@ func main() {
 		case <-time.After(time.Duration(delay) * time.Millisecond):
 
 		case <-r.Context().Done(): //connection ended before the work done
-			log.Printf("Error: Connection ended")
+			log.Printf("work cancelled after %dms: %v", time.Since(start).Milliseconds(), r.Context().Err())
 			return
 		}
 
@@ -67,12 +67,12 @@ func main() {
 	})
 
 	srv := &http.Server{
-		Addr: addr,
-		Handler: mux,
+		Addr:              addr,
+		Handler:           mux,
 		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout: 10 * time.Second,
-		WriteTimeout: 10 * time.Second,
-		IdleTimeout: 60 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
 	}
 
 	fmt.Printf("Starting server on http://localhost%s\n", addr)
