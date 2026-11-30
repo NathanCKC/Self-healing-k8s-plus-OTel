@@ -1,0 +1,14 @@
+services:
+  gateway:
+    build: ./services/gateway
+    ports:
+      - "8080:8080"
+    environment:
+      WORKER_URL: http://worker:8081
+      PORT: "8080"
+    depends_on: [worker]
+
+  worker:
+    build: ./services/worker
+    environment:
+      PORT: "8081"

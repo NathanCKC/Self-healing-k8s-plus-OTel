@@ -1,0 +1,21 @@
+# version control & secrets
+.git
+.env
+*.env
+
+# docker's own files (not needed inside the image)
+Dockerfile
+.dockerignore
+
+# local build output
+worker
+*.exe
+
+# editor / OS clutter
+.vscode
+.idea
+*.swp
+.DS_Store
+
+# docs
+*.md
