@@ -53,6 +53,12 @@ func main() {
 		log.Fatalf("init tracer: %v", err)
 	}
 
+	// Meter init
+	mp, err := initMeter(context.Background())
+	if err != nil {
+		log.Fatalf("init meter: %v", err)
+	}
+
 	// Get PORT and WORKER_URL env
 	port := getEnv("PORT", "8080")
 	addr := ":" + port
@@ -170,12 +176,14 @@ func main() {
 	}
 	log.Println("server stopped")
 
-	// Tracer shutdown with 5 s flush
+	// Tracer and Meter shutdown with 5 s flush
 	flushCtx, cancelFlush := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelFlush()
-
 	if err := tp.Shutdown(flushCtx); err != nil {
 		log.Printf("tracer shutdown: %v", err)
+	}
+	if err := mp.Shutdown(flushCtx); err != nil {
+		log.Printf("meter shutdown: %v", err)
 	}
 
 }

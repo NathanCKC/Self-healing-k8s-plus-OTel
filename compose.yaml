@@ -33,3 +33,11 @@ services:
     ports:
       - "4318:4318"
     depends_on: [jaeger]
+
+  prometheus:
+    image: prom/prometheus:v3.13.5
+    volumes:
+      - ./deploy/observability/prometheus.yml:/etc/prometheus/prometheus.yml:ro
+    ports:
+      - "9090:9090"
+    depends_on: [otel-collector]
