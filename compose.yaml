@@ -7,22 +7,29 @@ services:
       WORKER_URL: http://worker:8081
       PORT: "8080"
       OTEL_SERVICE_NAME: gateway
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
     depends_on:
       - worker
-      - jaeger
+      - otel-collector
 
   worker:
     build: ./services/worker
     environment:
       PORT: "8081"
       OTEL_SERVICE_NAME: worker
-      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-collector:4318
     depends_on:
-      - jaeger
+      - otel-collector
 
   jaeger:
     image: jaegertracing/jaeger:2.23.0
     ports:
       - "16686:16686"
+
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.166.0
+    volumes:
+      - ./deploy/observability/otel-collector.yaml:/etc/otelcol-contrib/config.yaml:ro
+    ports:
       - "4318:4318"
+    depends_on: [jaeger]
