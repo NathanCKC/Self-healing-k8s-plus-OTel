@@ -12,6 +12,9 @@ import (
 	"os/signal"
 	"syscall"
 	"time"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp/filters"
 )
 
 // Function to get env and fallback
@@ -44,6 +47,12 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 
 func main() {
 
+	// init tracer
+	tp, err := initTracer(context.Background())
+	if err != nil {
+		log.Fatalf("init tracer: %v", err)
+	}
+
 	// Get PORT and WORKER_URL env
 	port := getEnv("PORT", "8080")
 	addr := ":" + port
@@ -53,6 +62,23 @@ func main() {
 	// Create Router
 	mux := http.NewServeMux()
 
+	// Wrap otelhttp.Newhandler around mux
+	handler := otelhttp.NewHandler(mux, "http.server",
+		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
+			return r.Method + " " + r.URL.Path // span name like "GET /work"
+		}),
+		otelhttp.WithFilter(filters.Not(filters.Path("/healthz"))),
+	)
+
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
+
 	// Healthz endpoint
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprintln(w, "ok")
@@ -60,7 +86,8 @@ func main() {
 
 	// Create client with timeout
 	client := &http.Client{
-		Timeout: 2 * time.Second,
+		Timeout:   2 * time.Second,
+		Transport: otelhttp.NewTransport(http.DefaultTransport),
 	}
 
 	// Worker endpoint
@@ -118,15 +145,6 @@ func main() {
 		}
 	})
 
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      10 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
-
 	// A context that's cancelled on SIGTERM or Ctrl+C
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
@@ -151,5 +169,13 @@ func main() {
 		log.Printf("forced shutdown: %v", err)
 	}
 	log.Println("server stopped")
+
+	// Tracer shutdown with 5 s flush
+	flushCtx, cancelFlush := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelFlush()
+
+	if err := tp.Shutdown(flushCtx); err != nil {
+		log.Printf("tracer shutdown: %v", err)
+	}
 
 }

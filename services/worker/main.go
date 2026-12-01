@@ -1,16 +1,19 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"log"
 	"math/rand/v2"
 	"net/http"
 	"os"
-	"time"
-	"context"
-	"syscall"
 	"os/signal"
+	"syscall"
+	"time"
+
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
+	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp/filters"
 )
 
 // Get Port from enviroment variable (or fallback) function
@@ -29,12 +32,35 @@ type WorkMessage struct {
 
 func main() {
 
+	// Tracer init
+	tp, err := initTracer(context.Background())
+	if err != nil {
+		log.Fatalf("init tracer: %v", err)
+	}
+
 	// Get port
 	port := getEnv("PORT", "8081")
 	addr := ":" + port
 
 	// Create new request router
 	mux := http.NewServeMux()
+
+	// Tracer wrap mux
+	handler := otelhttp.NewHandler(mux, "http.server",
+		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
+			return r.Method + " " + r.URL.Path // span name like "GET /work"
+		}),
+		otelhttp.WithFilter(filters.Not(filters.Path("/healthz"))),
+	)
+
+	srv := &http.Server{
+		Addr:              addr,
+		Handler:           handler,
+		ReadHeaderTimeout: 5 * time.Second,
+		ReadTimeout:       10 * time.Second,
+		WriteTimeout:      10 * time.Second,
+		IdleTimeout:       60 * time.Second,
+	}
 
 	// healthz endpoint
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
@@ -69,25 +95,16 @@ func main() {
 		}
 	})
 
-	srv := &http.Server{
-		Addr:              addr,
-		Handler:           mux,
-		ReadHeaderTimeout: 5 * time.Second,
-		ReadTimeout:       10 * time.Second,
-		WriteTimeout:      10 * time.Second,
-		IdleTimeout:       60 * time.Second,
-	}
-
 	// A context that's cancelled on SIGTERM or Ctrl+C
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
 	defer stop()
 
 	// Run the server in the background
 	go func() {
-    		log.Printf("starting server on http://localhost%s\n", addr)
-    		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-        		log.Fatalf("server failed: %v", err)
-    		}
+		log.Printf("starting server on http://localhost%s\n", addr)
+		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Fatalf("server failed: %v", err)
+		}
 	}()
 
 	// Block until a signal arrives
@@ -99,8 +116,16 @@ func main() {
 	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-    		log.Printf("forced shutdown: %v", err)
+		log.Printf("forced shutdown: %v", err)
 	}
 	log.Println("server stopped")
+
+	// Tracer shutdown with 5 s flush
+	flushCtx, cancelFlush := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancelFlush()
+
+	if err := tp.Shutdown(flushCtx); err != nil {
+		log.Printf("tracer shutdown: %v", err)
+	}
 
 }
