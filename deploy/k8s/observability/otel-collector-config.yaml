@@ -23,6 +23,9 @@ data:
         verbosity: basic
       prometheus:
         endpoint: 0.0.0.0:8889
+        resource_constant_labels:
+          included:
+            - "k8s.*"
 
     service:
       pipelines:

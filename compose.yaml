@@ -49,10 +49,8 @@ services:
       GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
     volumes:
       - ./deploy/observability/grafana/datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
-      - grafana-data:/var/lib/grafana         # keeps dashboards across restarts
+      - ./deploy/observability/grafana/dashboards.yaml:/etc/grafana/provisioning/dashboards/dashboards.yaml:ro
+      - ./deploy/observability/grafana/services-dashboard.json:/var/lib/grafana/dashboards/services-dashboard.json:ro
     ports:
       - "3000:3000"
     depends_on: [prometheus, jaeger]
-
-volumes:
-  grafana-data:
