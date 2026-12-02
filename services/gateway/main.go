@@ -5,7 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net"
 	"net/http"
 	"os"
@@ -47,16 +47,21 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 
 func main() {
 
-	// init tracer
+	// Logger init
+	initLogger()
+
+	// Tracer init
 	tp, err := initTracer(context.Background())
 	if err != nil {
-		log.Fatalf("init tracer: %v", err)
+		slog.Error("tracer init failed", "error", err)
+		os.Exit(1)
 	}
 
 	// Meter init
 	mp, err := initMeter(context.Background())
 	if err != nil {
-		log.Fatalf("init meter: %v", err)
+		slog.Error("meter init failed", "error", err)
+		os.Exit(1)
 	}
 
 	// Get PORT and WORKER_URL env
@@ -104,7 +109,7 @@ func main() {
 		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, workerAddr, nil)
 		if err != nil {
 			writeError(w, http.StatusInternalServerError, "Gateway internal server error.")
-			log.Printf("Could not create http request: %v", err)
+			slog.ErrorContext(r.Context(), "could not create http request", "error", err)
 			return
 		}
 
@@ -112,33 +117,33 @@ func main() {
 
 		if cErr != nil {
 			if r.Context().Err() != nil {
-				log.Printf("User closed the connection: %v", r.Context().Err())
+				slog.WarnContext(r.Context(), "connection closed by user", "error", r.Context().Err())
 				return
 			}
 
 			var netErr net.Error
 			if errors.As(cErr, &netErr) && netErr.Timeout() {
 				writeError(w, http.StatusGatewayTimeout, "Worker timeout.")
-				log.Printf("Worker timeout: %v", cErr)
+				slog.ErrorContext(r.Context(), "worker timeout", "error", cErr)
 				return
 			}
 
 			writeError(w, http.StatusBadGateway, "Worker unreachable.")
-			log.Printf("Worker unreachable: %v", cErr)
+			slog.ErrorContext(r.Context(), "worker unreachable", "error", cErr)
 			return
 		}
 		defer cResp.Body.Close()
 
 		if cResp.StatusCode != http.StatusOK {
 			writeError(w, http.StatusBadGateway, "Worker answered with failure.")
-			log.Printf("Error, worker status: %d", cResp.StatusCode)
+			slog.ErrorContext(r.Context(), "worker status error", "status", cResp.StatusCode)
 			return
 		}
 
 		var wm WorkMessage
 		if err := json.NewDecoder(cResp.Body).Decode(&wm); err != nil {
 			writeError(w, http.StatusBadGateway, "Invalid worker respond.")
-			log.Printf("Error decoding worker response: %v", err)
+			slog.ErrorContext(r.Context(), "unable to decode worker response", "error", err)
 			return
 		}
 
@@ -147,7 +152,7 @@ func main() {
 			Worker:  wm,
 		}
 		if err := json.NewEncoder(w).Encode(response); err != nil {
-			log.Printf("encode response: %v", err)
+			slog.ErrorContext(r.Context(), "unable to encode response", "error", err)
 		}
 	})
 
@@ -157,9 +162,10 @@ func main() {
 
 	// Run the server in the background
 	go func() {
-		log.Printf("starting server on http://localhost%s\n", addr)
+		slog.Info("server starting", "addr", addr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("server failed: %v", err)
+			slog.Error("Server failed", "error", err)
+			os.Exit(1)
 		}
 	}()
 
@@ -167,23 +173,23 @@ func main() {
 	<-ctx.Done()
 
 	// Shut down, giving in-flight requests up to 10 s
-	log.Println("shutting down...")
+	slog.Info("shutting down...")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Printf("forced shutdown: %v", err)
+		slog.Error("forced shutdown", "error", err)
 	}
-	log.Println("server stopped")
+	slog.Info("server stopped")
 
 	// Tracer and Meter shutdown with 5 s flush
 	flushCtx, cancelFlush := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelFlush()
 	if err := tp.Shutdown(flushCtx); err != nil {
-		log.Printf("tracer shutdown: %v", err)
+		slog.Error("tracer shutdown", "error", err)
 	}
 	if err := mp.Shutdown(flushCtx); err != nil {
-		log.Printf("meter shutdown: %v", err)
+		slog.Error("meter shutdown", "error", err)
 	}
 
 }

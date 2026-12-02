@@ -21,6 +21,22 @@ spec:
           env:
             - name: PORT
               value: "8081"
+            - name: OTEL_SERVICE_NAME
+              value: worker
+            - name: OTEL_EXPORTER_OTLP_ENDPOINT
+              value: http://otel-collector.observability:4318
+            # --- Downward API: Kubernetes fills these in per pod ---
+            - name: POD_NAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.name
+            - name: POD_NAMESPACE
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.namespace
+            # --- Used by otel resource attributes ---
+            - name: OTEL_RESOURCE_ATTRIBUTES
+              value: k8s.pod.name=$(POD_NAME),k8s.namespace.name=$(POD_NAMESPACE)
           resources:
             requests:
               cpu: 50m

@@ -4,7 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
-	"log"
+	"log/slog"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -14,6 +14,11 @@ import (
 
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp"
 	"go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp/filters"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // Get Port from enviroment variable (or fallback) function
@@ -32,16 +37,43 @@ type WorkMessage struct {
 
 func main() {
 
+	// Logger init
+	initLogger()
+
 	// Tracer init
 	tp, err := initTracer(context.Background())
 	if err != nil {
-		log.Fatalf("init tracer: %v", err)
+		slog.Error("tracer init failed", "error", err)
+		os.Exit(1)
 	}
 
 	// Meter init
 	mp, err := initMeter(context.Background())
 	if err != nil {
-		log.Fatalf("init meter: %v", err)
+		slog.Error("meter init failed", "error", err)
+		os.Exit(1)
+	}
+
+	// Custom metric
+	meter := otel.Meter("worker")
+
+	jobs, err := meter.Int64Counter("worker.jobs",
+		metric.WithDescription("Jobs handled by the worker, by result"),
+	)
+	if err != nil {
+		slog.Error("failed to create meter counter", "error", err)
+		os.Exit(1)
+	}
+
+	bounds := []float64{0.01, 0.025, 0.05, 0.075, 0.1, 0.125, 0.15, 0.2, 0.3, 0.5, 1.0}
+	jobDuration, err := meter.Float64Histogram("worker.job.duration",
+		metric.WithUnit("s"),
+		metric.WithDescription("Time spent doing the work"),
+		metric.WithExplicitBucketBoundaries(bounds...), // boundaries for 0.05–0.2 s
+	)
+	if err != nil {
+		slog.Error("failed to create meter histogram", "error", err)
+		os.Exit(1)
 	}
 
 	// Get port
@@ -85,8 +117,19 @@ func main() {
 		select {
 		case <-time.After(time.Duration(delay) * time.Millisecond):
 
+			jobs.Add(r.Context(), 1, metric.WithAttributes(attribute.String("result", "ok")))
+			jobDuration.Record(r.Context(), time.Since(start).Seconds())
+
 		case <-r.Context().Done(): //connection ended before the work done
-			log.Printf("work cancelled after %dms: %v", time.Since(start).Milliseconds(), r.Context().Err())
+
+			span := trace.SpanFromContext(r.Context()) // the span otelhttp created for this request
+			span.SetStatus(codes.Error, "work cancelled: client gave up")
+
+			ms := time.Since(start).Milliseconds()
+			slog.WarnContext(r.Context(), "work cancelled", "elapsed_ms", ms, "error", r.Context().Err())
+			jobs.Add(r.Context(), 1, metric.WithAttributes(attribute.String("result", "canceled")))
+
+			w.WriteHeader(499)
 			return
 		}
 
@@ -97,7 +140,7 @@ func main() {
 			TookMS: tookms,
 		}
 		if err := json.NewEncoder(w).Encode(response); err != nil {
-			log.Printf("encode response: %v", err)
+			slog.ErrorContext(r.Context(), "unable to encode response", "error", err)
 		}
 	})
 
@@ -107,9 +150,10 @@ func main() {
 
 	// Run the server in the background
 	go func() {
-		log.Printf("starting server on http://localhost%s\n", addr)
+		slog.Info("server starting", "addr", addr)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
-			log.Fatalf("server failed: %v", err)
+			slog.Error("server failed", "error", err)
+			os.Exit(1)
 		}
 	}()
 
@@ -117,23 +161,23 @@ func main() {
 	<-ctx.Done()
 
 	// Shut down, giving in-flight requests up to 10 s
-	log.Println("shutting down...")
+	slog.Info("shutting down...")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
 	defer cancel()
 
 	if err := srv.Shutdown(shutdownCtx); err != nil {
-		log.Printf("forced shutdown: %v", err)
+		slog.Error("forced shutdown", "error", err)
 	}
-	log.Println("server stopped")
+	slog.Info("server stopped")
 
 	// Tracer and Meter shutdown with 5 s flush
 	flushCtx, cancelFlush := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancelFlush()
 	if err := tp.Shutdown(flushCtx); err != nil {
-		log.Printf("tracer shutdown: %v", err)
+		slog.Error("tracer shutdown", "error", err)
 	}
 	if err := mp.Shutdown(flushCtx); err != nil {
-		log.Printf("meter shutdown: %v", err)
+		slog.Error("meter shutdown", "error", err)
 	}
 
 }

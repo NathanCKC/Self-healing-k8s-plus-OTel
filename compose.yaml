@@ -41,3 +41,18 @@ services:
     ports:
       - "9090:9090"
     depends_on: [otel-collector]
+
+  grafana:
+    image: grafana/grafana:13.3.2
+    environment:
+      GF_AUTH_ANONYMOUS_ENABLED: "true"      # no login, for local learning only
+      GF_AUTH_ANONYMOUS_ORG_ROLE: Admin
+    volumes:
+      - ./deploy/observability/grafana/datasources.yaml:/etc/grafana/provisioning/datasources/datasources.yaml:ro
+      - grafana-data:/var/lib/grafana         # keeps dashboards across restarts
+    ports:
+      - "3000:3000"
+    depends_on: [prometheus, jaeger]
+
+volumes:
+  grafana-data:
