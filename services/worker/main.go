@@ -176,7 +176,7 @@ func main() {
 			trace.SpanFromContext(ctx).SetStatus(codes.Error, "queue full: request rejected")
 			slog.WarnContext(ctx, "request rejected", "reason", "queue full", "max_queue", maxQueue)
 			jobs.Add(ctx, 1, metric.WithAttributes(attribute.String("result", "rejected")))
-			w.Header().Set("Retry-After", "15")
+			w.Header().Set("Retry-After", "2")
 			w.WriteHeader(503) // the worker has no writeError helper; WriteHeader is enough
 			return
 		}
