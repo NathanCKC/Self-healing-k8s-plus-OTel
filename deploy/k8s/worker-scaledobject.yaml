@@ -1,0 +1,21 @@
+apiVersion: keda.sh/v1alpha1
+kind: ScaledObject
+metadata:
+  name: worker
+spec:
+  scaleTargetRef:
+    name: worker                    # the Deployment
+  minReplicaCount: 2
+  maxReplicaCount: 10
+  pollingInterval: 5                # KEDA asks Prometheus every 5 s
+  advanced:
+    horizontalPodAutoscalerConfig:  # settings passed through to the HPA KEDA creates
+      behavior:
+        scaleDown:
+          stabilizationWindowSeconds: 60
+  triggers:
+    - type: prometheus
+      metadata:
+        serverAddress: http://prometheus.observability:9090   # cross-namespace name, like the apps' OTLP address
+        query: sum(worker_jobs_in_flight) + sum(worker_jobs_queued)
+        threshold: "7"              # demand one pod should carry (70% of 10 slots)

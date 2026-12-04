@@ -3,7 +3,7 @@ kind: Deployment
 metadata:
   name: gateway
 spec:
-  replicas: 2
+  # no replicas, hpa handled it.
   selector:
     matchLabels:
       app: gateway

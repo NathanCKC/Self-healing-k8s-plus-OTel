@@ -9,6 +9,8 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
+	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -54,9 +56,10 @@ func main() {
 		os.Exit(1)
 	}
 
-	// Custom metric
+	// ---------- Custom metric ----------
 	meter := otel.Meter("worker")
 
+	// Worker jobs
 	jobs, err := meter.Int64Counter("worker.jobs",
 		metric.WithDescription("Jobs handled by the worker, by result"),
 	)
@@ -76,9 +79,52 @@ func main() {
 		os.Exit(1)
 	}
 
+	inFlight, err := meter.Int64UpDownCounter("worker.jobs.in_flight",
+		metric.WithDescription("Number of jobs holding a slot"),
+	)
+	if err != nil {
+		slog.Error("failed to create meter worker jobs in flight", "error", err)
+		os.Exit(1)
+	}
+
+	queued, err := meter.Int64UpDownCounter("worker.jobs.queued",
+		metric.WithDescription("Number of requests waiting for a slot."),
+	)
+	if err != nil {
+		slog.Error("failed to create meter worker jobs queued", "error", err)
+		os.Exit(1)
+	}
+
+	bounds2 := []float64{0.001, 0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 1.5, 2}
+	queueWait, err := meter.Float64Histogram("worker.queue.wait",
+		metric.WithUnit("s"),
+		metric.WithDescription("Time spent waiting for a free slot."),
+		metric.WithExplicitBucketBoundaries(bounds2...),
+	)
+	if err != nil {
+		slog.Error("failed to create meter time spent waiting for a free slot", "error", err)
+		os.Exit(1)
+	}
+
 	// Get port
 	port := getEnv("PORT", "8081")
 	addr := ":" + port
+
+	// Max worker concurrent
+	maxConcurrent, err := strconv.Atoi(getEnv("WORKER_MAX_CONCURRENT", "10"))
+	if err != nil || maxConcurrent < 1 {
+		slog.Error("invalid WORKER_MAX_CONCURRENT", "value", os.Getenv("WORKER_MAX_CONCURRENT"))
+		os.Exit(1)
+	}
+	sem := make(chan struct{}, maxConcurrent)
+
+	//
+	maxQueue, err := strconv.Atoi(getEnv("WORKER_MAX_QUEUE", "20"))
+	if err != nil || maxQueue < 0 {
+		slog.Error("invalid WORKER_MAX_QUEUE", "value", os.Getenv("WORKER_MAX_QUEUE"))
+		os.Exit(1)
+	}
+	var waiting atomic.Int64
 
 	// Create new request router
 	mux := http.NewServeMux()
@@ -105,31 +151,65 @@ func main() {
 		fmt.Fprintln(w, "ok")
 	})
 
+	// Helper func for canceled job
+	cancelJob := func(w http.ResponseWriter, r *http.Request, stage string, start time.Time) {
+		ctx := r.Context()
+		span := trace.SpanFromContext(ctx)
+		span.SetStatus(codes.Error, "work cancelled: client gave up")
+		slog.WarnContext(ctx, "work cancelled",
+			"stage", stage, // "queue" or "work": where it gave up
+			"elapsed_ms", time.Since(start).Milliseconds(),
+			"error", ctx.Err())
+		jobs.Add(ctx, 1, metric.WithAttributes(attribute.String("result", "canceled")))
+		w.WriteHeader(499)
+	}
+
 	// Work endpoint
 	mux.HandleFunc("GET /work", func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 
+		ctx := r.Context()
+
+		// Shed load when the queue full
+		if waiting.Add(1) > int64(maxQueue) {
+			waiting.Add(-1)
+			trace.SpanFromContext(ctx).SetStatus(codes.Error, "queue full: request rejected")
+			slog.WarnContext(ctx, "request rejected", "reason", "queue full", "max_queue", maxQueue)
+			jobs.Add(ctx, 1, metric.WithAttributes(attribute.String("result", "rejected")))
+			w.Header().Set("Retry-After", "15")
+			w.WriteHeader(503) // the worker has no writeError helper; WriteHeader is enough
+			return
+		}
+
+		// Queue
+		queueStart := time.Now()
+		queued.Add(ctx, 1)
+		select {
+		case sem <- struct{}{}: // got a slot
+			queued.Add(ctx, -1) // no longer waiting
+			waiting.Add(-1)
+		case <-ctx.Done(): // gave up while still waiting
+			queued.Add(ctx, -1)
+			waiting.Add(-1)
+			cancelJob(w, r, "queue", queueStart)
+			return
+		}
+		defer func() { <-sem }() // give the slot back, whatever happens next
+
+		inFlight.Add(ctx, 1)
+		defer inFlight.Add(ctx, -1)
+		queueWait.Record(ctx, time.Since(queueStart).Seconds())
+
 		// Start timer
 		start := time.Now()
-
 		// Work for a random time
 		delay := 50 + rand.N(151)
 		select {
 		case <-time.After(time.Duration(delay) * time.Millisecond):
-
-			jobs.Add(r.Context(), 1, metric.WithAttributes(attribute.String("result", "ok")))
-			jobDuration.Record(r.Context(), time.Since(start).Seconds())
-
-		case <-r.Context().Done(): //connection ended before the work done
-
-			span := trace.SpanFromContext(r.Context()) // the span otelhttp created for this request
-			span.SetStatus(codes.Error, "work cancelled: client gave up")
-
-			ms := time.Since(start).Milliseconds()
-			slog.WarnContext(r.Context(), "work cancelled", "elapsed_ms", ms, "error", r.Context().Err())
-			jobs.Add(r.Context(), 1, metric.WithAttributes(attribute.String("result", "canceled")))
-
-			w.WriteHeader(499)
+			jobs.Add(ctx, 1, metric.WithAttributes(attribute.String("result", "ok")))
+			jobDuration.Record(ctx, time.Since(start).Seconds())
+		case <-ctx.Done(): //connection ended before the work done
+			cancelJob(w, r, "work", start)
 			return
 		}
 
@@ -140,7 +220,7 @@ func main() {
 			TookMS: tookms,
 		}
 		if err := json.NewEncoder(w).Encode(response); err != nil {
-			slog.ErrorContext(r.Context(), "unable to encode response", "error", err)
+			slog.ErrorContext(ctx, "unable to encode response", "error", err)
 		}
 	})
 

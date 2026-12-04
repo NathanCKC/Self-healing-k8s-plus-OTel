@@ -134,6 +134,15 @@ func main() {
 		}
 		defer cResp.Body.Close()
 
+		if cResp.StatusCode == http.StatusServiceUnavailable {
+			if ra := cResp.Header.Get("Retry-After"); ra != "" {
+				w.Header().Set("Retry-After", ra) // pass the hint on to the user
+			}
+			writeError(w, http.StatusServiceUnavailable, "service busy, retry later")
+			slog.WarnContext(r.Context(), "worker overloaded", "status", cResp.StatusCode)
+			return
+		}
+
 		if cResp.StatusCode != http.StatusOK {
 			writeError(w, http.StatusBadGateway, "Worker answered with failure.")
 			slog.ErrorContext(r.Context(), "worker status error", "status", cResp.StatusCode)

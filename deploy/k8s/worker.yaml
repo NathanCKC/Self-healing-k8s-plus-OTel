@@ -3,7 +3,7 @@ kind: Deployment
 metadata:
   name: worker
 spec:
-  replicas: 2
+  # (HPA now managing replicas)
   selector:
     matchLabels:
       app: worker
@@ -25,6 +25,10 @@ spec:
               value: worker
             - name: OTEL_EXPORTER_OTLP_ENDPOINT
               value: http://otel-collector.observability:4318
+            - name: WORKER_MAX_CONCURRENT
+              value: "10"
+            - name: WORKER_MAX_QUEUE
+              value: "20"
             # --- Downward API: Kubernetes fills these in per pod ---
             - name: POD_NAME
               valueFrom:
