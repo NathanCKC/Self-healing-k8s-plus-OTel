@@ -45,6 +45,87 @@ func writeError(w http.ResponseWriter, status int, msg string) {
 	json.NewEncoder(w).Encode(ErrorResponse{Error: msg})
 }
 
+type gateway struct {
+	client    *http.Client
+	workerURL string // base URL, e.g. http://worker:8081
+}
+
+func (g *gateway) handleWork(w http.ResponseWriter, r *http.Request) {
+
+	w.Header().Set("Content-Type", "application/json")
+
+	// New http context and GET request worker
+	req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, g.workerURL+"/work", nil)
+	if err != nil {
+		writeError(w, http.StatusInternalServerError, "Gateway internal server error.")
+		slog.ErrorContext(r.Context(), "could not create http request", "error", err)
+		return
+	}
+
+	cResp, cErr := g.client.Do(req)
+
+	if cErr != nil {
+		if r.Context().Err() != nil {
+			slog.WarnContext(r.Context(), "connection closed by user", "error", r.Context().Err())
+			return
+		}
+		var netErr net.Error
+		if errors.As(cErr, &netErr) && netErr.Timeout() {
+			writeError(w, http.StatusGatewayTimeout, "Worker timeout.")
+			slog.ErrorContext(r.Context(), "worker timeout", "error", cErr)
+			return
+		}
+
+		writeError(w, http.StatusBadGateway, "Worker unreachable.")
+		slog.ErrorContext(r.Context(), "worker unreachable", "error", cErr)
+		return
+	}
+	defer cResp.Body.Close()
+
+	if cResp.StatusCode == http.StatusServiceUnavailable {
+		if ra := cResp.Header.Get("Retry-After"); ra != "" {
+			w.Header().Set("Retry-After", ra) // pass the hint on to the user
+		}
+		writeError(w, http.StatusServiceUnavailable, "service busy, retry later")
+		slog.WarnContext(r.Context(), "worker overloaded", "status", cResp.StatusCode)
+		return
+	}
+
+	if cResp.StatusCode != http.StatusOK {
+		writeError(w, http.StatusBadGateway, "Worker answered with failure.")
+		slog.ErrorContext(r.Context(), "worker status error", "status", cResp.StatusCode)
+		return
+	}
+
+	var wm WorkMessage
+	if err := json.NewDecoder(cResp.Body).Decode(&wm); err != nil {
+		writeError(w, http.StatusBadGateway, "Invalid worker respond.")
+		slog.ErrorContext(r.Context(), "unable to decode worker response", "error", err)
+		return
+	}
+
+	response := GatewayResponse{
+		Gateway: "ok",
+		Worker:  wm,
+	}
+	if err := json.NewEncoder(w).Encode(response); err != nil {
+		slog.ErrorContext(r.Context(), "unable to encode response", "error", err)
+	}
+}
+
+func handleHealthz(w http.ResponseWriter, r *http.Request) {
+	fmt.Fprintln(w, "ok")
+}
+
+// newMux builds the routes. main() and the tests both use it,
+// so tests exercise the real routing too.
+func newMux(g *gateway) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET /healthz", handleHealthz)
+	mux.HandleFunc("GET /work", g.handleWork)
+	return mux
+}
+
 func main() {
 
 	// Logger init
@@ -68,13 +149,13 @@ func main() {
 	port := getEnv("PORT", "8080")
 	addr := ":" + port
 	workerURL := getEnv("WORKER_URL", "http://localhost:8081")
-	workerAddr := workerURL + "/work"
 
-	// Create Router
-	mux := http.NewServeMux()
-
-	// Wrap otelhttp.Newhandler around mux
-	handler := otelhttp.NewHandler(mux, "http.server",
+	// Create Router (& client with timeout)
+	g := &gateway{
+		client:    &http.Client{Timeout: 2 * time.Second, Transport: otelhttp.NewTransport(http.DefaultTransport)},
+		workerURL: workerURL,
+	}
+	handler := otelhttp.NewHandler(newMux(g), "http.server",
 		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
 			return r.Method + " " + r.URL.Path // span name like "GET /work"
 		}),
@@ -89,81 +170,6 @@ func main() {
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
-
-	// Healthz endpoint
-	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, r *http.Request) {
-		fmt.Fprintln(w, "ok")
-	})
-
-	// Create client with timeout
-	client := &http.Client{
-		Timeout:   2 * time.Second,
-		Transport: otelhttp.NewTransport(http.DefaultTransport),
-	}
-
-	// Worker endpoint
-	mux.HandleFunc("GET /work", func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-
-		// New http context and GET request worker
-		req, err := http.NewRequestWithContext(r.Context(), http.MethodGet, workerAddr, nil)
-		if err != nil {
-			writeError(w, http.StatusInternalServerError, "Gateway internal server error.")
-			slog.ErrorContext(r.Context(), "could not create http request", "error", err)
-			return
-		}
-
-		cResp, cErr := client.Do(req)
-
-		if cErr != nil {
-			if r.Context().Err() != nil {
-				slog.WarnContext(r.Context(), "connection closed by user", "error", r.Context().Err())
-				return
-			}
-
-			var netErr net.Error
-			if errors.As(cErr, &netErr) && netErr.Timeout() {
-				writeError(w, http.StatusGatewayTimeout, "Worker timeout.")
-				slog.ErrorContext(r.Context(), "worker timeout", "error", cErr)
-				return
-			}
-
-			writeError(w, http.StatusBadGateway, "Worker unreachable.")
-			slog.ErrorContext(r.Context(), "worker unreachable", "error", cErr)
-			return
-		}
-		defer cResp.Body.Close()
-
-		if cResp.StatusCode == http.StatusServiceUnavailable {
-			if ra := cResp.Header.Get("Retry-After"); ra != "" {
-				w.Header().Set("Retry-After", ra) // pass the hint on to the user
-			}
-			writeError(w, http.StatusServiceUnavailable, "service busy, retry later")
-			slog.WarnContext(r.Context(), "worker overloaded", "status", cResp.StatusCode)
-			return
-		}
-
-		if cResp.StatusCode != http.StatusOK {
-			writeError(w, http.StatusBadGateway, "Worker answered with failure.")
-			slog.ErrorContext(r.Context(), "worker status error", "status", cResp.StatusCode)
-			return
-		}
-
-		var wm WorkMessage
-		if err := json.NewDecoder(cResp.Body).Decode(&wm); err != nil {
-			writeError(w, http.StatusBadGateway, "Invalid worker respond.")
-			slog.ErrorContext(r.Context(), "unable to decode worker response", "error", err)
-			return
-		}
-
-		response := GatewayResponse{
-			Gateway: "ok",
-			Worker:  wm,
-		}
-		if err := json.NewEncoder(w).Encode(response); err != nil {
-			slog.ErrorContext(r.Context(), "unable to encode response", "error", err)
-		}
-	})
 
 	// A context that's cancelled on SIGTERM or Ctrl+C
 	ctx, stop := signal.NotifyContext(context.Background(), syscall.SIGTERM, os.Interrupt)
