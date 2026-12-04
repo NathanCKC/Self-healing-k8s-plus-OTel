@@ -129,7 +129,7 @@ func newMux(g *gateway) *http.ServeMux {
 func main() {
 
 	// Logger init
-	initLogger()
+					 initLogger()
 
 	// Tracer init
 	tp, err := initTracer(context.Background())
