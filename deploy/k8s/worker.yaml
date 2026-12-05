@@ -17,7 +17,7 @@ spec:
           image: worker:dev
           imagePullPolicy: IfNotPresent
           ports:
-            - containerPort: 8081
+            - contanerPort: 8081
           env:
             - name: PORT
               value: "8081"
