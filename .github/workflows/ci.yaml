@@ -86,9 +86,10 @@ jobs:
 
       - name: Smoke test
         run: |
-          kubectl run smoke --rm -i --restart=Never --image=curlimages/curl -- \
-            -sf --retry 5 --retry-all-errors --retry-delay 2 http://gateway:8080/work \
-            | tee response.txt
+          kubectl port-forward svc/gateway 8080:8080 > /tmp/port-forward.log 2>&1 &
+          curl -sSf --retry 10 --retry-all-errors --retry-delay 1 \
+            http://localhost:8080/work | tee response.txt
+          echo
           grep -q '"gateway":"ok"' response.txt
 
       - name: Dump cluster state on failure
