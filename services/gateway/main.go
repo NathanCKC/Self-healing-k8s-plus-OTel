@@ -84,7 +84,7 @@ func (g *gateway) handleWork(w http.ResponseWriter, r *http.Request) {
 
 	if cResp.StatusCode == http.StatusServiceUnavailable {
 		if ra := cResp.Header.Get("Retry-After"); ra != "" {
-			w.Header().Set("Retry-After", ra) // pass the hint on to the user
+			//w.Header().Set("Retry-After", ra) pass the hint on to the user
 		}
 		writeError(w, http.StatusServiceUnavailable, "service busy, retry later")
 		slog.WarnContext(r.Context(), "worker overloaded", "status", cResp.StatusCode)
