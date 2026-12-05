@@ -45,25 +45,94 @@ jobs:
       - name: go test
         run: go test -race -cover -timeout 2m ./...
 
-  docker:
-    name: docker (${{ matrix.service }})
-    needs: go
+  smoke:
+    needs: [go, manifests]
     runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build gateway image
+        uses: docker/build-push-action@v7
+        with:
+          context: services/gateway
+          load: true
+          tags: gateway:dev
+          cache-from: type=gha,scope=gateway
+          cache-to: type=gha,mode=max,scope=gateway
+
+      - name: Build worker image
+        uses: docker/build-push-action@v7
+        with:
+          context: services/worker
+          load: true
+          tags: worker:dev
+          cache-from: type=gha,scope=worker
+          cache-to: type=gha,mode=max,scope=worker
+
+      - name: Create kind cluster
+        uses: helm/kind-action@v1
+        with:
+          cluster_name: lab
+
+      - name: Load images into kind
+        run: kind load docker-image gateway:dev worker:dev --name lab
+
+      - name: Deploy the app
+        run: |
+          kubectl apply -f deploy/k8s/worker.yaml -f deploy/k8s/gateway.yaml
+          kubectl rollout status deployment/worker --timeout=120s
+          kubectl rollout status deployment/gateway --timeout=120s
+
+      - name: Smoke test
+        run: |
+          kubectl run smoke --rm -i --restart=Never --image=curlimages/curl -- \
+            -sf --retry 5 --retry-all-errors --retry-delay 2 http://gateway:8080/work \
+            | tee response.txt
+          grep -q '"gateway":"ok"' response.txt
+
+      - name: Dump cluster state on failure
+        if: failure()
+        run: |
+          kubectl get pods -o wide
+          kubectl describe pods
+          kubectl logs deployment/gateway --tail=50
+          kubectl logs deployment/worker --tail=50
+          kubectl get events --sort-by=.lastTimestamp
+
+  publish:
+    name: publish (${{ matrix.service }})
+    needs: [smoke, configmaps]
+    if: github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: false
       matrix:
         service: [gateway, worker]
+    env:
+      IMAGE: ghcr.io/nathanckc/${{ matrix.service }}
     steps:
       - uses: actions/checkout@v5
       - uses: docker/setup-buildx-action@v4
-      - name: Build image
+      - name: Log in to GHCR
+        uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build and push
         uses: docker/build-push-action@v7
         with:
           context: services/${{ matrix.service }}
-          push: false
-          tags: ${{ matrix.service }}:${{ github.sha }}
+          push: true
+          tags: |
+            ${{ env.IMAGE }}:sha-${{ github.sha }}
+            ${{ env.IMAGE }}:main
+          labels: org.opencontainers.image.source=https://github.com/${{ github.repository }}
           cache-from: type=gha,scope=${{ matrix.service }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
 
   manifests:
     runs-on: ubuntu-latest
