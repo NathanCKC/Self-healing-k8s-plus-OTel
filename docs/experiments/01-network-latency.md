@@ -79,7 +79,6 @@ Written before each fault was injected.
 | 19:24:00 | Gateway p95 levels off at ~480 ms |
 | 19:30:00 | Load ends; no further changes |
 
-<!-- TODO: screenshot of the Grafana dashboard, 19:15–19:30 -->
 ![Grafana dashboard during Part A](images/01-part-a-dashboard.png)
 
 ### Symptoms
@@ -97,7 +96,6 @@ Written before each fault was injected.
 2. **Gateway latency rose while worker latency and job duration stayed flat.** The worker was doing its work as fast as before, so the extra time was being spent *between* the gateway and the worker.
 3. **Jaeger, service `gateway`, minimum duration 400 ms.** In every slow trace, the gateway's client span was about 300 ms longer than the worker's server span. The worker span's `k8s.pod.name` attribute was always `worker-9df849c9-wrs6t`. Fast traces were served by `429lh`.
 
-<!-- TODO: screenshot of a slow trace, showing the gap between the client span and the worker span -->
 ![Slow trace: the gateway waits ~300 ms longer than the worker works](images/01-part-a-slow-trace.png)
 
 ### Why the numbers came out this way
@@ -124,10 +122,8 @@ The Part A fault had been removed before this run; the baseline matched Part A's
 | ~20:43 | `wrs6t` Ready again (7 restarts in total) |
 | 20:41–20:45 | No change on the dashboard: `wrs6t` receives no traffic |
 
-<!-- TODO: screenshot of the Grafana dashboard, 20:30–20:45 -->
 ![Grafana dashboard during Part B](images/01-part-b-dashboard.png)
 
-<!-- TODO: screenshot of `kubectl get pods -w` showing the restarts and CrashLoopBackOff -->
 ![wrs6t restarting until CrashLoopBackOff](images/01-part-b-pods.png)
 
 ### Symptoms
