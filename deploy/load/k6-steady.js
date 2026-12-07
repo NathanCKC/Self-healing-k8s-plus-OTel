@@ -3,7 +3,7 @@ import { check } from 'k6';
 
 export const options = {
   vus: __ENV.VUS ? parseInt(__ENV.VUS) : 5,
-  duration: '25m',
+  duration: __ENV.DURATION || '25m',
 };
 
 export default function () {
