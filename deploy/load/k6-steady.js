@@ -2,8 +2,8 @@ import http from 'k6/http';
 import { check } from 'k6';
 
 export const options = {
-  vus: 5,
-  duration: '15m',
+  vus: __ENV.VUS ? parseInt(__ENV.VUS) : 5,
+  duration: '25m',
 };
 
 export default function () {
