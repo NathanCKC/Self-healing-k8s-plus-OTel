@@ -9,6 +9,19 @@ data:
         honor_labels: true
         static_configs:
           - targets: ["otel-collector:8889"]
+      - job_name: kubernetes-cadvisor
+        scheme: https
+        metrics_path: /metrics/cadvisor
+        authorization:
+          credentials_file: /var/run/secrets/kubernetes.io/serviceaccount/token
+        tls_config:
+          insecure_skip_verify: true        # kind's kubelet certificate is self-signed
+        kubernetes_sd_configs:
+          - role: node                      # one target per node, at <node IP>:10250
+        metric_relabel_configs:
+          - source_labels: [namespace]
+            regex: default|observability
+            action: keep                    # drop everything outside our two namespaces
 kind: ConfigMap
 metadata:
   name: prometheus-config
