@@ -24,26 +24,26 @@ Two Go microservices run on a local Kubernetes cluster, with traces, metrics and
 
 ```mermaid
 flowchart LR
-    client([client / k6]) -->|GET /work| gateway
-    gateway -->|GET /work| worker
+    client(["client / k6"]) -->|"GET /work"| gateway
+    gateway -->|"GET /work"| worker
 
-    subgraph default namespace
-        gateway[gateway<br/>Go, HPA on CPU]
-        worker[worker<br/>Go, KEDA on queue depth]
+    subgraph apps ["namespace: default"]
+        gateway["gateway<br/>Go, HPA on CPU"]
+        worker["worker<br/>Go, KEDA on queue depth"]
     end
 
-    subgraph observability namespace
-        collector[OpenTelemetry Collector]
-        jaeger[(Jaeger)]
-        prometheus[(Prometheus)]
-        grafana[Grafana]
+    subgraph obs ["namespace: observability"]
+        collector["OpenTelemetry Collector"]
+        jaeger[("Jaeger")]
+        prometheus[("Prometheus")]
+        grafana["Grafana"]
     end
 
-    gateway -. OTLP traces + metrics .-> collector
-    worker -. OTLP traces + metrics .-> collector
+    gateway -. "OTLP traces + metrics" .-> collector
+    worker -. "OTLP traces + metrics" .-> collector
     collector --> jaeger
-    prometheus -->|scrape :8889| collector
-    prometheus -->|scrape cAdvisor| kubelet[kubelet]
+    prometheus -->|"scrape :8889"| collector
+    prometheus -->|"scrape cAdvisor"| kubelet["kubelet"]
     grafana --> prometheus
     grafana --> jaeger
 ```
