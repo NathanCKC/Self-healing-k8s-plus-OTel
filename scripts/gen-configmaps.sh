@@ -15,7 +15,7 @@ gen() {  # gen <configmap name> <output file> <--from-file args...>
 }
 
 gen otel-collector-config      otel-collector-config.yaml      --from-file=config.yaml="$SRC/otel-collector.yaml"
-gen prometheus-config          prometheus-config.yaml          --from-file=prometheus.yml="$SRC/prometheus.yml"
+gen prometheus-config          prometheus-config.yaml          --from-file=prometheus.yml="$SRC/prometheus-k8s.yml"
 gen grafana-datasources        grafana-datasources.yaml        --from-file=datasources.yaml="$SRC/grafana/datasources.yaml"
 gen grafana-dashboard-provider grafana-dashboard-provider.yaml --from-file=dashboards.yaml="$SRC/grafana/dashboards.yaml"
 gen grafana-dashboards         grafana-dashboards.yaml         --from-file=services-dashboard.json="$SRC/grafana/services-dashboard.json"
