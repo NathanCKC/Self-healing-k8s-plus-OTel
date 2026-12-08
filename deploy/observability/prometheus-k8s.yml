@@ -19,3 +19,6 @@ scrape_configs:
       - source_labels: [namespace]
         regex: default|observability
         action: keep                    # drop everything outside our two namespaces
+  - job_name: kube-state-metrics
+    static_configs:
+      - targets: ["kube-state-metrics.kube-system:8080"]
