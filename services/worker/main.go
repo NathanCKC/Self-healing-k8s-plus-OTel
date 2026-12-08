@@ -258,6 +258,12 @@ func main() {
 		os.Exit(1)
 	}
 
+	leakBytes, err := strconv.Atoi(getEnv("WORKER_LEAK_BYTES", "0"))
+	if err != nil || leakBytes < 0 {
+		slog.Error("invalid WORKER_LEAK_BYTES", "value", os.Getenv("WORKER_LEAK_BYTES"))
+		os.Exit(1)
+	}
+
 	// Create request router
 	wk, err := newWorker(maxConcurrent, maxQueue, func() time.Duration {
 		return time.Duration(50+rand.N(151)) * time.Millisecond
@@ -267,6 +273,7 @@ func main() {
 		os.Exit(1)
 	}
 
+	wk.leakBytes = leakBytes
 	if wk.leakBytes > 0 {
 		slog.Warn("memory leak injection enabled", "bytes_per_job", wk.leakBytes)
 	}
