@@ -224,7 +224,7 @@ Each experiment injects one fault, investigates it from the telemetry alone, and
 |---|---|---|---|
 | 01 | [Network latency on one worker pod](docs/experiments/01-network-latency.md) | `tc netem` delay inside one pod's network namespace | Done |
 | 02 | [CPU throttling on the gateway](docs/experiments/02-cpu-throttling.md) | CPU limit lowered from 200m to 20m | Done |
-| 03 | Memory leak | A leak in the worker until it is OOMKilled | Planned |
+| 03 | [Memory leak in workers](docs/experiments/03-memory-leak.md) | A leak in the worker until it is OOMKilled | Done |
 | 04 | Failing probe | A misconfigured readiness/liveness probe | Planned |
 
 ## Findings so far
@@ -246,4 +246,4 @@ A few results that surprised me during the project:
 - [x] Phase 4: Observability: traces, metrics, logs, Collector, Grafana
 - [x] Phase 5: Autoscaling: HPA, KEDA, load shedding
 - [x] Phase 6: Unit tests and CI/CD
-- [ ] Phase 7: Failure experiments (2 of 4 done)
+- [ ] Phase 7: Failure experiments (3 of 4 done)
