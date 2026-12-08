@@ -7,9 +7,11 @@ import (
 	"log/slog"
 	"math/rand/v2"
 	"net/http"
+	_ "net/http/pprof"
 	"os"
 	"os/signal"
 	"strconv"
+	"sync"
 	"sync/atomic"
 	"syscall"
 	"time"
@@ -48,6 +50,11 @@ type worker struct {
 	inFlight    metric.Int64UpDownCounter
 	queued      metric.Int64UpDownCounter
 	queueWait   metric.Float64Histogram
+
+	// Fault injection (Experiment 03): bytes kept forever per successful job. 0 = off.
+	leakBytes int
+	leakMu    sync.Mutex
+	leaked    [][]byte
 }
 
 func newWorker(maxConcurrent, maxQueue int, delay func() time.Duration) (*worker, error) {
@@ -165,6 +172,10 @@ func (wk *worker) handleWork(w http.ResponseWriter, r *http.Request) {
 	case <-time.After(delay):
 		wk.jobs.Add(ctx, 1, metric.WithAttributes(attribute.String("result", "ok")))
 		wk.jobDuration.Record(ctx, time.Since(start).Seconds())
+		// Memory leak experiment
+		if wk.leakBytes > 0 {
+			wk.leak()
+		}
 	case <-ctx.Done(): //connection ended before the work done
 		wk.cancelJob(w, r, "work", start)
 		return
@@ -192,10 +203,28 @@ func newMux(wk *worker) *http.ServeMux {
 	return mux
 }
 
+// leak keeps a buffer that is never freed, to simulate a memory leak.
+func (wk *worker) leak() {
+	b := make([]byte, wk.leakBytes)
+	for i := range b {
+		b[i] = byte(i) // write to the buffer, so its pages become resident memory
+	}
+	wk.leakMu.Lock()
+	wk.leaked = append(wk.leaked, b) // the reference that the GC can never clear
+	wk.leakMu.Unlock()
+}
+
 func main() {
 
 	// Logger init
 	initLogger()
+
+	// pprof on localhost only: reachable with kubectl port-forward, not from the cluster network.
+	go func() {
+		if err := http.ListenAndServe("localhost:6060", nil); err != nil {
+			slog.Error("pprof server failed", "error", err)
+		}
+	}()
 
 	// Tracer init
 	tp, err := initTracer(context.Background())
@@ -236,6 +265,10 @@ func main() {
 	if err != nil {
 		slog.Error("worker init failed", "error", err)
 		os.Exit(1)
+	}
+
+	if wk.leakBytes > 0 {
+		slog.Warn("memory leak injection enabled", "bytes_per_job", wk.leakBytes)
 	}
 
 	handler := otelhttp.NewHandler(newMux(wk), "http.server",
