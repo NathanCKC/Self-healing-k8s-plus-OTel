@@ -3,7 +3,12 @@
 #
 # Runs a steady k6 load, records a baseline, turns on the worker's leak, then turns it
 # off again and records the recovery. Every phase change is printed with its time and
-# saved to a timeline file. Observe and investigate in another terminal while it runs.
+# saved to a timeline file. At the end of the leak phase, before the fix replaces the
+# pods, it saves Kubernetes' view (describe, previous logs, events) and a heap profile
+# of each worker pod. Observe and investigate in another terminal while it runs.
+#
+# Read a saved heap profile later with:
+#   go tool pprof -top -inuse_space <LOG_DIR>/evidence/<pod>.heap.pb.gz
 #
 # Usage:   ./scripts/exp03-memory-leak.sh
 # Options (environment variables):
@@ -47,6 +52,29 @@ watch_for() {  # watch_for <seconds>: print a status snapshot every minute
       sleep $(( left < 60 ? left : 60 ))
     fi
   done
+}
+
+collect_evidence() {  # save Kubernetes' view and heap profiles before the leaking pods are replaced
+  local dir="$LOG_DIR/evidence"
+  mkdir -p "$dir"
+  mark "EVIDENCE: collecting into $dir"
+  kubectl get pods -o wide > "$dir/pods.txt" 2>&1 || true
+  kubectl get events --sort-by=.lastTimestamp > "$dir/events.txt" 2>&1 || true
+  local p pf
+  for p in $(kubectl get pods -o name | grep '^pod/worker-' | cut -d/ -f2); do
+    kubectl describe pod "$p" > "$dir/$p.describe.txt" 2>&1 || true
+    kubectl logs "$p" --previous > "$dir/$p.previous.log" 2>&1 || true   # the last OOMKilled instance
+    kubectl logs "$p" --tail=200 > "$dir/$p.current.log" 2>&1 || true
+    # Heap profile, through a temporary port-forward (local port 16060, so it won't clash with yours)
+    kubectl port-forward "pod/$p" 16060:6060 >/dev/null 2>&1 &
+    pf=$!
+    sleep 2
+    curl -sf "http://localhost:16060/debug/pprof/heap" -o "$dir/$p.heap.pb.gz" \
+      || mark "EVIDENCE: heap profile failed for $p"
+    kill "$pf" 2>/dev/null || true
+    wait "$pf" 2>/dev/null || true
+  done
+  mark "EVIDENCE: done"
 }
 
 cleanup() {  # runs on every exit, including Ctrl+C and errors: never leave the leak on
@@ -105,6 +133,7 @@ fi
 
 watch_for $((INJECT_MIN * 60))
 mark "INJECT: end"
+collect_evidence   # must run before the fix: removing the leak replaces these pods
 
 # ---------- recovery ----------
 
