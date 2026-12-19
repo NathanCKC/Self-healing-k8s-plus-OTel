@@ -8,5 +8,11 @@ export const options = {
 
 export default function () {
   const res = http.get('http://gateway:8080/work');
-  check(res, { 'status 200': (r) => r.status === 200 });
+  check(res, {
+    'status 200': (r) => r.status === 200,
+    'status 502': (r) => r.status === 502,
+    'status 503': (r) => r.status === 503,
+    'status 504': (r) => r.status === 504,
+    'no response (status 0)': (r) => r.status === 0,
+  });
 }
