@@ -125,7 +125,7 @@ func (g *gateway) handleDeepHealth(w http.ResponseWriter, r *http.Request) {
 
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.workerURL+"/healthz", nil)
 	if err != nil {
-		http.Error(w, "bad gateway", http.StatusBadGateway) // our own fault
+		http.Error(w, "internal error", http.StatusInternalServerError) // our own fault
 		return
 	}
 	resp, err := http.DefaultClient.Do(req)
@@ -135,7 +135,7 @@ func (g *gateway) handleDeepHealth(w http.ResponseWriter, r *http.Request) {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusOK {
-		http.Error(w, "invalid worker response", http.StatusBadGateway) // the worker answered, but not healthy
+		http.Error(w, "worker unhealthy", http.StatusServiceUnavailable)
 		return
 	}
 	fmt.Fprintln(w, "ok")
@@ -186,7 +186,7 @@ func main() {
 		otelhttp.WithSpanNameFormatter(func(_ string, r *http.Request) string {
 			return r.Method + " " + r.URL.Path // span name like "GET /work"
 		}),
-		otelhttp.WithFilter(filters.Not(filters.Path("/healthz"))),
+		otelhttp.WithFilter(filters.Not(filters.PathPrefix("/healthz"))),
 	)
 
 	srv := &http.Server{
