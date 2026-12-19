@@ -117,12 +117,39 @@ func handleHealthz(w http.ResponseWriter, r *http.Request) {
 	fmt.Fprintln(w, "ok")
 }
 
+// handleDeepHealth reports whether the worker is reachable.
+// Experiment 04 uses it as a probe target to show why probes shouldn't check dependencies.
+func (g *gateway) handleDeepHealth(w http.ResponseWriter, r *http.Request) {
+	ctx, cancel := context.WithTimeout(r.Context(), 500*time.Millisecond)
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, g.workerURL+"/healthz", nil)
+	if err != nil {
+		http.Error(w, "bad gateway", http.StatusBadGateway) // our own fault
+		return
+	}
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		http.Error(w, "worker unreachable", http.StatusServiceUnavailable)
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		http.Error(w, "invalid worker response", http.StatusBadGateway) // the worker answered, but not healthy
+		return
+	}
+	fmt.Fprintln(w, "ok")
+}
+
 // newMux builds the routes. main() and the tests both use it,
 // so tests exercise the real routing too.
 func newMux(g *gateway) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handleHealthz)
 	mux.HandleFunc("GET /work", g.handleWork)
+
+	// Deep probe
+	mux.HandleFunc("GET /healthz/deep", g.handleDeepHealth)
 	return mux
 }
 
